@@ -1,10 +1,9 @@
 /**
-* implement a container like std::map
-*/
+ * A map implemented with an AVL tree.
+ */
 #ifndef SJTU_MAP_HPP
 #define SJTU_MAP_HPP
 
-// only for std::less<T>
 #include <functional>
 #include <cstddef>
 #include "utility.hpp"
@@ -12,212 +11,547 @@
 
 namespace sjtu {
 
-template<
-   class Key,
-   class T,
-   class Compare = std::less <Key>
-   > class map {
-  public:
-   /**
-  * the internal type of data.
-  * it should have a default constructor, a copy constructor.
-  * You can use sjtu::map as value_type by typedef.
-    */
-   typedef pair<const Key, T> value_type;
-   /**
-  * see BidirectionalIterator at CppReference for help.
-  *
-  * if there is anything wrong throw invalid_iterator.
-  *     like it = map.begin(); --it;
-  *       or it = map.end(); ++end();
-    */
-   class const_iterator;
-   class iterator {
-      private:
-       /**
-    * TODO add data members
-    *   just add whatever you want.
-        */
-      public:
-       iterator() {
-           // TODO
-       }
+template<class Key, class T, class Compare = std::less<Key> >
+class map {
+ public:
+  typedef pair<const Key, T> value_type;
 
-       iterator(const iterator &other) {
-           // TODO
-       }
+ private:
+  struct node_base {
+    node_base *parent;
+    node_base *left;
+    node_base *right;
+    int height;
 
-       /**
-    * TODO iter++
-        */
-       iterator operator++(int) {}
+    node_base() : parent(NULL), left(NULL), right(NULL), height(1) {}
+  };
 
-       /**
-    * TODO ++iter
-        */
-       iterator &operator++() {}
+  struct node : node_base {
+    value_type value;
 
-       /**
-    * TODO iter--
-        */
-       iterator operator--(int) {}
+    explicit node(const value_type &other) : node_base(), value(other) {}
+  };
 
-       /**
-    * TODO --iter
-        */
-       iterator &operator--() {}
+  node_base header;
+  size_t element_count;
+  Compare compare;
 
-       /**
-    * a operator to check whether two iterators are same (pointing to the same memory).
-        */
-       value_type &operator*() const {}
+  static int get_height(const node_base *p) {
+    return p == NULL ? 0 : p->height;
+  }
 
-       bool operator==(const iterator &rhs) const {}
+  static void update_height(node_base *p) {
+    const int left_height = get_height(p->left);
+    const int right_height = get_height(p->right);
+    p->height = (left_height > right_height ? left_height : right_height) + 1;
+  }
 
-       bool operator==(const const_iterator &rhs) const {}
+  static node_base *minimum(node_base *p) {
+    if (p == NULL) return NULL;
+    while (p->left != NULL) p = p->left;
+    return p;
+  }
 
-       /**
-    * some other operator for iterator.
-        */
-       bool operator!=(const iterator &rhs) const {}
+  static node_base *maximum(node_base *p) {
+    if (p == NULL) return NULL;
+    while (p->right != NULL) p = p->right;
+    return p;
+  }
 
-       bool operator!=(const const_iterator &rhs) const {}
+  static const Key &key_of(const node_base *p) {
+    return static_cast<const node *>(p)->value.first;
+  }
 
-       /**
-    * for the support of it->first.
-    * See <http://kelvinh.github.io/blog/2013/11/20/overloading-of-member-access-operator-dash-greater-than-symbol-in-cpp/> for help.
-        */
-       value_type *operator->() const
-           noexcept {}
-   };
-   class const_iterator {
-       // it should has similar member method as iterator.
-       //  and it should be able to construct from an iterator.
-      private:
-       // data members.
-      public:
-       const_iterator() {
-           // TODO
-       }
+  void reset_header() {
+    header.parent = NULL;
+    header.left = &header;
+    header.right = &header;
+    header.height = 0;
+  }
 
-       const_iterator(const const_iterator &other) {
-           // TODO
-       }
+  void replace_node(node_base *old_node, node_base *new_node) {
+    node_base *parent = old_node->parent;
+    if (parent == &header) {
+      header.parent = new_node;
+    } else if (parent->left == old_node) {
+      parent->left = new_node;
+    } else {
+      parent->right = new_node;
+    }
+    if (new_node != NULL) new_node->parent = parent;
+  }
 
-       const_iterator(const iterator &other) {
-           // TODO
-       }
-       // And other methods in iterator.
-       // And other methods in iterator.
-       // And other methods in iterator.
-   };
+  node_base *rotate_left(node_base *root) {
+    node_base *new_root = root->right;
+    node_base *parent = root->parent;
+    root->right = new_root->left;
+    if (root->right != NULL) root->right->parent = root;
+    new_root->left = root;
+    root->parent = new_root;
+    new_root->parent = parent;
+    if (parent == &header) {
+      header.parent = new_root;
+    } else if (parent->left == root) {
+      parent->left = new_root;
+    } else {
+      parent->right = new_root;
+    }
+    update_height(root);
+    update_height(new_root);
+    return new_root;
+  }
 
-   /**
-  * TODO two constructors
-    */
-   map() {}
+  node_base *rotate_right(node_base *root) {
+    node_base *new_root = root->left;
+    node_base *parent = root->parent;
+    root->left = new_root->right;
+    if (root->left != NULL) root->left->parent = root;
+    new_root->right = root;
+    root->parent = new_root;
+    new_root->parent = parent;
+    if (parent == &header) {
+      header.parent = new_root;
+    } else if (parent->left == root) {
+      parent->left = new_root;
+    } else {
+      parent->right = new_root;
+    }
+    update_height(root);
+    update_height(new_root);
+    return new_root;
+  }
 
-   map(const map &other) {}
+  void rebalance_from(node_base *current) {
+    while (current != NULL && current != &header) {
+      update_height(current);
+      node_base *subtree_root = current;
+      const int balance = get_height(current->left) - get_height(current->right);
+      if (balance > 1) {
+        if (get_height(current->left->left) <
+            get_height(current->left->right)) {
+          rotate_left(current->left);
+        }
+        subtree_root = rotate_right(current);
+      } else if (balance < -1) {
+        if (get_height(current->right->right) <
+            get_height(current->right->left)) {
+          rotate_right(current->right);
+        }
+        subtree_root = rotate_left(current);
+      }
+      current = subtree_root->parent;
+    }
+  }
 
-   /**
-  * TODO assignment operator
-    */
-   map &operator=(const map &other) {}
+  static void destroy_tree(node_base *root) {
+    if (root == NULL) return;
+    destroy_tree(root->left);
+    destroy_tree(root->right);
+    delete static_cast<node *>(root);
+  }
 
-   /**
-  * TODO Destructors
-    */
-   ~map() {}
+  static node_base *clone_tree(const node_base *source, node_base *parent) {
+    if (source == NULL) return NULL;
+    node *copy = new node(static_cast<const node *>(source)->value);
+    copy->parent = parent;
+    copy->height = source->height;
+    try {
+      copy->left = clone_tree(source->left, copy);
+      copy->right = clone_tree(source->right, copy);
+    } catch (...) {
+      destroy_tree(copy->left);
+      destroy_tree(copy->right);
+      delete copy;
+      throw;
+    }
+    return copy;
+  }
 
-   /**
-  * TODO
-  * access specified element with bounds checking
-  * Returns a reference to the mapped value of the element with key equivalent to key.
-  * If no such element exists, an exception of type `index_out_of_bound'
-    */
-   T &at(const Key &key) {}
+  node_base *find_node(const Key &key) const {
+    node_base *current = header.parent;
+    while (current != NULL) {
+      if (compare(key, key_of(current))) {
+        current = current->left;
+      } else if (compare(key_of(current), key)) {
+        current = current->right;
+      } else {
+        return current;
+      }
+    }
+    return NULL;
+  }
 
-   const T &at(const Key &key) const {}
+ public:
+  class const_iterator;
 
-   /**
-  * TODO
-  * access specified element
-  * Returns a reference to the value that is mapped to a key equivalent to key,
-  *   performing an insertion if such key does not already exist.
-    */
-   T &operator[](const Key &key) {}
+  class iterator {
+    friend class map;
+    friend class const_iterator;
 
-   /**
-  * behave like at() throw index_out_of_bound if such key does not exist.
-    */
-   const T &operator[](const Key &key) const {}
+   private:
+    node_base *current;
+    node_base *owner;
 
-   /**
-  * return a iterator to the beginning
-    */
-   iterator begin() {}
+    iterator(node_base *where, node_base *sentinel)
+        : current(where), owner(sentinel) {}
 
-   const_iterator cbegin() const {}
+   public:
+    iterator() : current(NULL), owner(NULL) {}
+    iterator(const iterator &other)
+        : current(other.current), owner(other.owner) {}
+    iterator &operator=(const iterator &other) {
+      current = other.current;
+      owner = other.owner;
+      return *this;
+    }
 
-   /**
-  * return a iterator to the end
-  * in fact, it returns past-the-end.
-    */
-   iterator end() {}
+    iterator operator++(int) {
+      iterator old(*this);
+      ++(*this);
+      return old;
+    }
 
-   const_iterator cend() const {}
+    iterator &operator++() {
+      if (current == NULL || owner == NULL || current == owner)
+        throw invalid_iterator();
+      if (current->right != NULL) {
+        current = minimum(current->right);
+      } else {
+        node_base *parent = current->parent;
+        while (parent != owner && current == parent->right) {
+          current = parent;
+          parent = parent->parent;
+        }
+        current = parent;
+      }
+      return *this;
+    }
 
-   /**
-  * checks whether the container is empty
-  * return true if empty, otherwise false.
-    */
-   bool empty() const {}
+    iterator operator--(int) {
+      iterator old(*this);
+      --(*this);
+      return old;
+    }
 
-   /**
-  * returns the number of elements.
-    */
-   size_t size() const {}
+    iterator &operator--() {
+      if (current == NULL || owner == NULL) throw invalid_iterator();
+      if (current == owner) {
+        if (owner->right == owner) throw invalid_iterator();
+        current = owner->right;
+        return *this;
+      }
+      if (current == owner->left) throw invalid_iterator();
+      if (current->left != NULL) {
+        current = maximum(current->left);
+      } else {
+        node_base *parent = current->parent;
+        while (parent != owner && current == parent->left) {
+          current = parent;
+          parent = parent->parent;
+        }
+        if (parent == owner) throw invalid_iterator();
+        current = parent;
+      }
+      return *this;
+    }
 
-   /**
-  * clears the contents
-    */
-   void clear() {}
+    value_type &operator*() const {
+      if (current == NULL || owner == NULL || current == owner)
+        throw invalid_iterator();
+      return static_cast<node *>(current)->value;
+    }
 
-   /**
-  * insert an element.
-  * return a pair, the first of the pair is
-  *   the iterator to the new element (or the element that prevented the insertion),
-  *   the second one is true if insert successfully, or false.
-    */
-   pair<iterator, bool> insert(const value_type &value) {}
+    bool operator==(const iterator &rhs) const {
+      return current == rhs.current && owner == rhs.owner;
+    }
+    bool operator==(const const_iterator &rhs) const;
 
-   /**
-  * erase the element at pos.
-  *
-  * throw if pos pointed to a bad element (pos == this->end() || pos points an element out of this)
-    */
-   void erase(iterator pos) {}
+    bool operator!=(const iterator &rhs) const { return !(*this == rhs); }
+    bool operator!=(const const_iterator &rhs) const;
 
-   /**
-  * Returns the number of elements with key
-  *   that compares equivalent to the specified argument,
-  *   which is either 1 or 0
-  *     since this container does not allow duplicates.
-  * The default method of check the equivalence is !(a < b || b > a)
-    */
-   size_t count(const Key &key) const {}
+    value_type *operator->() const { return &operator*(); }
+  };
 
-   /**
-  * Finds an element with key equivalent to key.
-  * key value of the element to search for.
-  * Iterator to an element with key equivalent to key.
-  *   If no such element is found, past-the-end (see end()) iterator is returned.
-    */
-   iterator find(const Key &key) {}
+  class const_iterator {
+    friend class map;
+    friend class iterator;
 
-   const_iterator find(const Key &key) const {}
+   private:
+    node_base *current;
+    node_base *owner;
+
+    const_iterator(node_base *where, node_base *sentinel)
+        : current(where), owner(sentinel) {}
+
+   public:
+    const_iterator() : current(NULL), owner(NULL) {}
+    const_iterator(const const_iterator &other)
+        : current(other.current), owner(other.owner) {}
+    const_iterator(const iterator &other)
+        : current(other.current), owner(other.owner) {}
+    const_iterator &operator=(const const_iterator &other) {
+      current = other.current;
+      owner = other.owner;
+      return *this;
+    }
+    const_iterator &operator=(const iterator &other) {
+      current = other.current;
+      owner = other.owner;
+      return *this;
+    }
+
+    const_iterator operator++(int) {
+      const_iterator old(*this);
+      ++(*this);
+      return old;
+    }
+
+    const_iterator &operator++() {
+      if (current == NULL || owner == NULL || current == owner)
+        throw invalid_iterator();
+      if (current->right != NULL) {
+        current = minimum(current->right);
+      } else {
+        node_base *parent = current->parent;
+        while (parent != owner && current == parent->right) {
+          current = parent;
+          parent = parent->parent;
+        }
+        current = parent;
+      }
+      return *this;
+    }
+
+    const_iterator operator--(int) {
+      const_iterator old(*this);
+      --(*this);
+      return old;
+    }
+
+    const_iterator &operator--() {
+      if (current == NULL || owner == NULL) throw invalid_iterator();
+      if (current == owner) {
+        if (owner->right == owner) throw invalid_iterator();
+        current = owner->right;
+        return *this;
+      }
+      if (current == owner->left) throw invalid_iterator();
+      if (current->left != NULL) {
+        current = maximum(current->left);
+      } else {
+        node_base *parent = current->parent;
+        while (parent != owner && current == parent->left) {
+          current = parent;
+          parent = parent->parent;
+        }
+        if (parent == owner) throw invalid_iterator();
+        current = parent;
+      }
+      return *this;
+    }
+
+    const value_type &operator*() const {
+      if (current == NULL || owner == NULL || current == owner)
+        throw invalid_iterator();
+      return static_cast<const node *>(current)->value;
+    }
+
+    bool operator==(const const_iterator &rhs) const {
+      return current == rhs.current && owner == rhs.owner;
+    }
+    bool operator==(const iterator &rhs) const {
+      return current == rhs.current && owner == rhs.owner;
+    }
+
+    bool operator!=(const const_iterator &rhs) const {
+      return !(*this == rhs);
+    }
+
+    bool operator!=(const iterator &rhs) const { return !(*this == rhs); }
+
+    const value_type *operator->() const { return &operator*(); }
+  };
+
+  map() : header(), element_count(0), compare() { reset_header(); }
+
+  map(const map &other)
+      : header(), element_count(0), compare(other.compare) {
+    reset_header();
+    header.parent = clone_tree(other.header.parent, &header);
+    element_count = other.element_count;
+    if (header.parent != NULL) {
+      header.left = minimum(header.parent);
+      header.right = maximum(header.parent);
+    }
+  }
+
+  map &operator=(const map &other) {
+    if (this == &other) return *this;
+    Compare new_compare(other.compare);
+    node_base *new_root = clone_tree(other.header.parent, &header);
+    try {
+      compare = new_compare;
+    } catch (...) {
+      destroy_tree(new_root);
+      throw;
+    }
+    destroy_tree(header.parent);
+    header.parent = new_root;
+    element_count = other.element_count;
+    if (new_root == NULL) {
+      header.left = header.right = &header;
+    } else {
+      new_root->parent = &header;
+      header.left = minimum(new_root);
+      header.right = maximum(new_root);
+    }
+    return *this;
+  }
+
+  ~map() { destroy_tree(header.parent); }
+
+  T &at(const Key &key) {
+    node_base *result = find_node(key);
+    if (result == NULL) throw index_out_of_bound();
+    return static_cast<node *>(result)->value.second;
+  }
+
+  const T &at(const Key &key) const {
+    node_base *result = find_node(key);
+    if (result == NULL) throw index_out_of_bound();
+    return static_cast<const node *>(result)->value.second;
+  }
+
+  T &operator[](const Key &key) {
+    node_base *result = find_node(key);
+    if (result != NULL) return static_cast<node *>(result)->value.second;
+    return insert(value_type(key, T())).first->second;
+  }
+
+  const T &operator[](const Key &key) const { return at(key); }
+
+  iterator begin() { return iterator(header.left, &header); }
+  const_iterator cbegin() const {
+    node_base *sentinel = const_cast<node_base *>(&header);
+    return const_iterator(header.left, sentinel);
+  }
+  iterator end() { return iterator(&header, &header); }
+  const_iterator cend() const {
+    node_base *sentinel = const_cast<node_base *>(&header);
+    return const_iterator(sentinel, sentinel);
+  }
+
+  bool empty() const { return element_count == 0; }
+  size_t size() const { return element_count; }
+
+  void clear() {
+    destroy_tree(header.parent);
+    element_count = 0;
+    reset_header();
+  }
+
+  pair<iterator, bool> insert(const value_type &value) {
+    node_base *parent = &header;
+    node_base *current = header.parent;
+    bool insert_left = true;
+    while (current != NULL) {
+      parent = current;
+      if (compare(value.first, key_of(current))) {
+        insert_left = true;
+        current = current->left;
+      } else if (compare(key_of(current), value.first)) {
+        insert_left = false;
+        current = current->right;
+      } else {
+        return pair<iterator, bool>(iterator(current, &header), false);
+      }
+    }
+
+    node *added = new node(value);
+    added->parent = parent;
+    if (parent == &header) {
+      header.parent = added;
+      header.left = header.right = added;
+    } else if (insert_left) {
+      parent->left = added;
+      if (header.left == parent) header.left = added;
+    } else {
+      parent->right = added;
+      if (header.right == parent) header.right = added;
+    }
+    ++element_count;
+    rebalance_from(parent);
+    return pair<iterator, bool>(iterator(added, &header), true);
+  }
+
+  void erase(iterator pos) {
+    if (pos.owner != &header || pos.current == NULL || pos.current == &header)
+      throw invalid_iterator();
+
+    node_base *removed = pos.current;
+    node_base *rebalance_start;
+    if (removed->left == NULL) {
+      rebalance_start = removed->parent;
+      replace_node(removed, removed->right);
+    } else if (removed->right == NULL) {
+      rebalance_start = removed->parent;
+      replace_node(removed, removed->left);
+    } else {
+      node_base *successor = minimum(removed->right);
+      if (successor->parent == removed) {
+        rebalance_start = successor;
+        replace_node(removed, successor);
+        successor->left = removed->left;
+        successor->left->parent = successor;
+      } else {
+        rebalance_start = successor->parent;
+        replace_node(successor, successor->right);
+        successor->right = removed->right;
+        successor->right->parent = successor;
+        replace_node(removed, successor);
+        successor->left = removed->left;
+        successor->left->parent = successor;
+      }
+      successor->height = removed->height;
+    }
+
+    delete static_cast<node *>(removed);
+    --element_count;
+    if (element_count == 0) {
+      reset_header();
+    } else {
+      header.left = minimum(header.parent);
+      header.right = maximum(header.parent);
+      rebalance_from(rebalance_start);
+    }
+  }
+
+  size_t count(const Key &key) const { return find_node(key) == NULL ? 0 : 1; }
+
+  iterator find(const Key &key) {
+    node_base *result = find_node(key);
+    return iterator(result == NULL ? &header : result, &header);
+  }
+
+  const_iterator find(const Key &key) const {
+    node_base *sentinel = const_cast<node_base *>(&header);
+    node_base *result = find_node(key);
+    return const_iterator(result == NULL ? sentinel : result, sentinel);
+  }
 };
 
+template<class Key, class T, class Compare>
+bool map<Key, T, Compare>::iterator::operator==(
+    const typename map<Key, T, Compare>::const_iterator &rhs) const {
+  return current == rhs.current && owner == rhs.owner;
 }
+
+template<class Key, class T, class Compare>
+bool map<Key, T, Compare>::iterator::operator!=(
+    const typename map<Key, T, Compare>::const_iterator &rhs) const {
+  return !(*this == rhs);
+}
+
+}  // namespace sjtu
 
 #endif
